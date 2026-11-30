@@ -4,6 +4,7 @@ function log(message) { logBox.textContent = `${new Date().toLocaleTimeString()}
 function row(target, label, value) {
   const dt = document.createElement('dt'), dd = document.createElement('dd');
   dt.textContent = label; dd.textContent = String(value); target.append(dt, dd);
+  return dd;
 }
 
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -11,7 +12,8 @@ $('standalone').textContent = standalone ? 'Режим с домашнего э�
 const caps = $('capabilities');
 row(caps, 'Защищённый контекст', `${isSecureContext}${location.protocol === 'https:' ? ' (HTTPS)' : ''}`);
 row(caps, 'Service Worker API', 'serviceWorker' in navigator);
-row(caps, 'Service Worker управляет страницей', !!navigator.serviceWorker?.controller);
+const swControlled = row(caps, 'Service Worker управляет страницей', !!navigator.serviceWorker?.controller);
+const swRegistered = row(caps, 'Регистрация Service Worker', 'serviceWorker' in navigator ? 'проверяется' : 'API недоступен');
 row(caps, 'WebRTC', 'RTCPeerConnection' in window);
 row(caps, 'Wake Lock API', 'wakeLock' in navigator);
 row(caps, 'Оконный режим PWA', standalone);
@@ -65,9 +67,10 @@ addEventListener('offline', updateScreen);
 $('register').addEventListener('click', async () => {
   if (!('serviceWorker' in navigator)) return log('Service Worker API недоступен; оболочку нельзя кэшировать');
   try {
-    const registration = await navigator.serviceWorker.register('/sw.js');
-    await registration.update();
-    await navigator.serviceWorker.ready;
+    await navigator.serviceWorker.register('/sw.js');
+    const ready = await navigator.serviceWorker.ready;
+    swRegistered.textContent = ready.active?.state ?? 'зарегистрирован';
+    swControlled.textContent = !!navigator.serviceWorker.controller;
     log(`Service Worker готов; управляет страницей=${!!navigator.serviceWorker.controller}. Отключите сеть и перезагрузите страницу для проверки кэша.`);
   } catch (error) { log(`Service Worker: ${error.name} ${error.message}`); }
 });
@@ -85,7 +88,6 @@ touch.addEventListener('keyup', keyboardLog);
 addEventListener('blur', () => log('Окно потеряло фокус (проверьте отсутствие залипших клавиш)'));
 
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.addEventListener('controllerchange', () => { row(caps, 'Service Worker управляет страницей', 'да'); log('Service Worker подключён; перезагрузите страницу перед офлайн-проверкой.'); });
-  navigator.serviceWorker.getRegistration().then(reg => row(caps, 'Регистрация Service Worker', reg ? reg.active?.state ?? reg.installing?.state ?? 'зарегистрирован' : 'нет'));
+  navigator.serviceWorker.addEventListener('controllerchange', () => { swControlled.textContent = 'да'; log('Service Worker подключён; перезагрузите страницу перед офлайн-проверкой.'); });
+  navigator.serviceWorker.getRegistration().then(reg => { swRegistered.textContent = reg ? reg.active?.state ?? reg.installing?.state ?? 'зарегистрирован' : 'нет'; });
 }
-
