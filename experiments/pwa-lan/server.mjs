@@ -1,5 +1,5 @@
 import { createServer } from 'node:https';
-import { readFileSync, rmSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve, sep } from 'node:path';
@@ -28,8 +28,6 @@ if (!tempDir.toLowerCase().startsWith(tempRoot) || !tempDir.slice(tempRoot.lengt
   console.error('Ключ, сертификат и профиль должны находиться в созданном start.ps1 временном каталоге.');
   process.exit(2);
 }
-function cleanupTemp() { rmSync(tempDir, { recursive: true, force: true }); }
-
 const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.webmanifest': 'application/manifest+json' };
 const paths = new Map([['/', 'index.html'], ['/index.html', 'index.html'], ['/app.js', 'app.js'], ['/style.css', 'style.css'], ['/manifest.webmanifest', 'manifest.webmanifest'], ['/sw.js', 'sw.js']]);
 const server = createServer({ key: readFileSync(options.key), cert: readFileSync(options.cert) }, (req, res) => {
@@ -39,16 +37,15 @@ const server = createServer({ key: readFileSync(options.key), cert: readFileSync
   res.end(readFileSync(join(root, file)));
 });
 function stop() {
-  server.close(() => { cleanupTemp(); process.exit(0); });
-  setTimeout(() => { cleanupTemp(); process.exit(1); }, 3000).unref();
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(1), 3000).unref();
 }
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);
-server.on('error', error => { console.error(error.message); cleanupTemp(); process.exit(1); });
+server.on('error', error => { console.error(error.message); process.exit(1); });
 server.listen(port, bind, () => {
   console.log(`HTTPS: https://${name}:${port}/ (интерфейс ${bind})`);
   console.log(`Временный профиль CA: ${options.profile}`);
   console.log(`SHA-256 CA: ${options.fingerprint}`);
   console.log('Остановка: Ctrl+C. После штатного завершения start.ps1 удалит временный каталог.');
 });
-
