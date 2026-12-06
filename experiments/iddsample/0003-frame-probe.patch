@@ -1,0 +1,191 @@
+--- a/video/IndirectDisplay/IddSampleDriver/Driver.cpp
++++ b/video/IndirectDisplay/IddSampleDriver/Driver.cpp
+@@ -17,6 +17,9 @@
+ 
+ #include "Driver.h"
+ #include "Driver.tmh"
++
++#include <cstdio>
++#include <cstring>
+ 
+ using namespace std;
+ using namespace Microsoft::IndirectDisp;
+@@ -386,6 +389,42 @@
+     {
+         return;
+     }
++
++    ComPtr<ID3D11Texture2D> ProbeTexture;
++    UINT ProbeWidth = 0;
++    UINT ProbeHeight = 0;
++    DXGI_FORMAT ProbeFormat = DXGI_FORMAT_UNKNOWN;
++    ULONGLONG LastProbeTime = 0;
++    ULONGLONG LastHash = 0;
++    bool HasHash = false;
++    bool HasProbeError = false;
++    const auto WriteProbeLog = [](const char* Line)
++    {
++        HANDLE Log = CreateFileW(L"C:\\Windows\\Temp\\Extendly-IddSample-frame.log",
++            FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
++            FILE_ATTRIBUTE_NORMAL, nullptr);
++        if (Log != INVALID_HANDLE_VALUE)
++        {
++            DWORD Written = 0;
++            WriteFile(Log, Line, static_cast<DWORD>(std::strlen(Line)), &Written, nullptr);
++            CloseHandle(Log);
++        }
++        else
++        {
++            OutputDebugStringA(Line);
++        }
++    };
++    const auto LogProbeError = [&](const char* Operation, HRESULT Error, DXGI_FORMAT Format)
++    {
++        if (!HasProbeError)
++        {
++            char Line[160] = {};
++            sprintf_s(Line, "IddSample probe tid=%lu error=%s hr=%08X fmt=%u\r\n",
++                GetCurrentThreadId(), Operation, static_cast<unsigned int>(Error), static_cast<unsigned int>(Format));
++            WriteProbeLog(Line);
++            HasProbeError = true;
++        }
++    };
+ 
+     // Acquire and release buffers in a loop
+     for (;;)
+@@ -428,16 +467,107 @@
+             // We have new frame to process, the surface has a reference on it that the driver has to release
+             AcquiredBuffer.Attach(Buffer.MetaData.pSurface);
+ 
+-            // ==============================
+-            // TODO: Process the frame here
+-            //
+-            // This is the most performance-critical section of code in an IddCx driver. It's important that whatever
+-            // is done with the acquired surface be finished as quickly as possible. This operation could be:
+-            //  * a GPU copy to another buffer surface for later processing (such as a staging surface for mapping to CPU memory)
+-            //  * a GPU encode operation
+-            //  * a GPU VPBlt to another surface
+-            //  * a GPU custom compute shader encode operation
+-            // ==============================
++            // Diagnostic only: sample a 128x72 grid at most once per second in the test VM.
++            bool FrameFinished = false;
++            const ULONGLONG Now = GetTickCount64();
++            if (Now - LastProbeTime >= 1000)
++            {
++                LastProbeTime = Now;
++                ComPtr<ID3D11Texture2D> SourceTexture;
++                D3D11_TEXTURE2D_DESC SourceDesc = {};
++                hr = AcquiredBuffer.As(&SourceTexture);
++                if (SUCCEEDED(hr))
++                {
++                    SourceTexture->GetDesc(&SourceDesc);
++                    const bool SupportedFormat =
++                        SourceDesc.Format == DXGI_FORMAT_B8G8R8A8_UNORM ||
++                        SourceDesc.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB ||
++                        SourceDesc.Format == DXGI_FORMAT_B8G8R8X8_UNORM ||
++                        SourceDesc.Format == DXGI_FORMAT_B8G8R8X8_UNORM_SRGB ||
++                        SourceDesc.Format == DXGI_FORMAT_R8G8B8A8_UNORM ||
++                        SourceDesc.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
++                    if (SupportedFormat && SourceDesc.SampleDesc.Count == 1 && SourceDesc.Width && SourceDesc.Height)
++                    {
++                        if (!ProbeTexture || ProbeWidth != SourceDesc.Width || ProbeHeight != SourceDesc.Height || ProbeFormat != SourceDesc.Format)
++                        {
++                            D3D11_TEXTURE2D_DESC StagingDesc = SourceDesc;
++                            StagingDesc.Usage = D3D11_USAGE_STAGING;
++                            StagingDesc.BindFlags = 0;
++                            StagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
++                            StagingDesc.MiscFlags = 0;
++                            ProbeTexture.Reset();
++                            hr = m_Device->Device->CreateTexture2D(&StagingDesc, nullptr, &ProbeTexture);
++                            if (SUCCEEDED(hr))
++                            {
++                                ProbeWidth = SourceDesc.Width;
++                                ProbeHeight = SourceDesc.Height;
++                                ProbeFormat = SourceDesc.Format;
++                            }
++                            else
++                            {
++                                LogProbeError("create-staging", hr, SourceDesc.Format);
++                            }
++                        }
++
++                        if (SUCCEEDED(hr) && ProbeTexture)
++                        {
++                            m_Device->DeviceContext->CopyResource(ProbeTexture.Get(), SourceTexture.Get());
++                            hr = IddCxSwapChainFinishedProcessingFrame(m_hSwapChain);
++                            if (FAILED(hr))
++                            {
++                                AcquiredBuffer.Reset();
++                                break;
++                            }
++                            FrameFinished = true;
++
++                            D3D11_MAPPED_SUBRESOURCE Mapped = {};
++                            hr = m_Device->DeviceContext->Map(ProbeTexture.Get(), 0, D3D11_MAP_READ, 0, &Mapped);
++                            if (SUCCEEDED(hr))
++                            {
++                                const BYTE* Pixels = static_cast<const BYTE*>(Mapped.pData);
++                                ULONGLONG Hash = 14695981039346656037ull;
++                                for (UINT Y = 0; Y < 72; ++Y)
++                                {
++                                    const UINT Row = (Y * (SourceDesc.Height - 1)) / 71;
++                                    for (UINT X = 0; X < 128; ++X)
++                                    {
++                                        const UINT Column = (X * (SourceDesc.Width - 1)) / 127;
++                                        const BYTE* Pixel = Pixels + Row * Mapped.RowPitch + Column * 4;
++                                        for (UINT Channel = 0; Channel < 4; ++Channel)
++                                        {
++                                            Hash = (Hash ^ Pixel[Channel]) * 1099511628211ull;
++                                        }
++                                    }
++                                }
++                                m_Device->DeviceContext->Unmap(ProbeTexture.Get(), 0);
++
++                                if (!HasHash || Hash != LastHash)
++                                {
++                                    char Line[160] = {};
++                                    sprintf_s(Line, "IddSample frame tid=%lu %ux%u fmt=%u hash=%016llX\r\n",
++                                        GetCurrentThreadId(), SourceDesc.Width, SourceDesc.Height,
++                                        static_cast<unsigned int>(SourceDesc.Format), Hash);
++                                    WriteProbeLog(Line);
++                                    LastHash = Hash;
++                                    HasHash = true;
++                                }
++                            }
++                            else
++                            {
++                                LogProbeError("map-staging", hr, SourceDesc.Format);
++                            }
++                        }
++                    }
++                    else
++                    {
++                        LogProbeError("unsupported-format", E_NOTIMPL, SourceDesc.Format);
++                    }
++                }
++                else
++                {
++                    LogProbeError("query-texture", hr, DXGI_FORMAT_UNKNOWN);
++                }
++            }
+ 
+             // We have finished processing this frame hence we release the reference on it.
+             // If the driver forgets to release the reference to the surface, it will be leaked which results in the
+@@ -450,10 +580,13 @@
+             
+             // Indicate to OS that we have finished inital processing of the frame, it is a hint that
+             // OS could start preparing another frame
+-            hr = IddCxSwapChainFinishedProcessingFrame(m_hSwapChain);
+-            if (FAILED(hr))
++            if (!FrameFinished)
+             {
+-                break;
++                hr = IddCxSwapChainFinishedProcessingFrame(m_hSwapChain);
++                if (FAILED(hr))
++                {
++                    break;
++                }
+             }
+ 
+             // ==============================
+
