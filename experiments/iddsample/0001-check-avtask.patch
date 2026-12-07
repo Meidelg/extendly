@@ -1,0 +1,16 @@
+diff --git a/video/IndirectDisplay/IddSampleDriver/Driver.cpp b/video/IndirectDisplay/IddSampleDriver/Driver.cpp
+index ae06029..5bf585c 100644
+--- a/video/IndirectDisplay/IddSampleDriver/Driver.cpp
++++ b/video/IndirectDisplay/IddSampleDriver/Driver.cpp
+@@ -362,7 +362,10 @@ void SwapChainProcessor::Run()
+     WdfObjectDelete((WDFOBJECT)m_hSwapChain);
+     m_hSwapChain = nullptr;
+ 
+-    AvRevertMmThreadCharacteristics(AvTaskHandle);
++    if (AvTaskHandle)
++    {
++        AvRevertMmThreadCharacteristics(AvTaskHandle);
++    }
+ }
+ 
+ void SwapChainProcessor::RunCore()

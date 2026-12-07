@@ -1,0 +1,11 @@
+{
+  "name": "Extendly LAN PWA Test",
+  "short_name": "LAN test",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#10141d",
+  "theme_color": "#10141d",
+  "icons": []
+}
+
